@@ -352,6 +352,26 @@ def display_timezone() -> str:
     return raw if raw in allowed else DEFAULT_TIMEZONE
 
 
+def gateway_config() -> dict:
+    """UniFi address and key. A value saved in the app wins over the environment."""
+    url_saved = get_meta("unifi_url")
+    key_saved = get_meta("unifi_api_key")
+    url = (url_saved if url_saved is not None else os.environ.get("UNIFI_URL") or "").strip()
+    key = (key_saved if key_saved is not None else os.environ.get("UNIFI_API_KEY") or "").strip()
+    return {
+        "url": url,
+        "api_key": key,
+        "site_id": (os.environ.get("UNIFI_SITE_ID") or "").strip(),
+        "url_from_app": url_saved is not None,
+        "key_from_app": key_saved is not None,
+    }
+
+
+def save_gateway_config(url: str, api_key: str) -> None:
+    set_meta("unifi_url", url.strip())
+    set_meta("unifi_api_key", api_key.strip())
+
+
 def _student(row: sqlite3.Row) -> dict:
     return {
         "student_id": row["student_id"],

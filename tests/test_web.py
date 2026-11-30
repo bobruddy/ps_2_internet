@@ -2,6 +2,7 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 os.environ["PS_SCHEDULER"] = "0"
 os.environ["ADMIN_PASSWORD"] = "test"
@@ -12,6 +13,7 @@ from fastapi.testclient import TestClient
 from ps_internet.db import (
     ensure_student,
     excused_ids,
+    gateway_config,
     get_student,
     list_audit,
     list_rules,
@@ -19,6 +21,7 @@ from ps_internet.db import (
     replace_assignments,
     update_student,
 )
+from ps_internet.unifi import UnifiError
 from ps_internet.web import app
 
 
@@ -269,6 +272,76 @@ class AdminRuleChoiceTests(unittest.TestCase):
         self.assertEqual(again.status_code, 303)
         self.assertEqual(self.client.get("/admin/audit", follow_redirects=False).status_code, 200)
         self.assertTrue(any(row["action"] == "Expired every signed-in browser" for row in list_audit()))
+
+    def test_gateway_page_saves_a_key_without_showing_it(self):
+        old_url = os.environ.get("UNIFI_URL")
+        old_key = os.environ.get("UNIFI_API_KEY")
+        os.environ["UNIFI_URL"] = "https://gateway.example"
+        os.environ["UNIFI_API_KEY"] = "server-key"
+        try:
+            page = self.client.get("/admin/gateway")
+            self.assertEqual(page.status_code, 200)
+            self.assertIn("https://gateway.example", page.text)
+            self.assertIn("server configuration", page.text)
+            self.assertNotIn("server-key", page.text)
+            token = page.text.split('name="csrf" value="', 1)[1].split('"', 1)[0]
+            with patch("ps_internet.web.UnifiClient") as gateway:
+                gateway.return_value.__enter__.return_value.list_policies.return_value = []
+                saved = self.client.post(
+                    "/admin/gateway",
+                    data={"csrf": token, "url": "https://192.168.10.10", "api_key": "typed-key"},
+                )
+            self.assertEqual(saved.status_code, 200)
+            self.assertIn("The gateway answered", saved.text)
+            self.assertNotIn("typed-key", saved.text)
+            self.assertEqual(gateway.call_args.args[0], "https://192.168.10.10")
+            self.assertEqual(gateway.call_args.args[2], "typed-key")
+            stored = gateway_config()
+            self.assertEqual(stored["url"], "https://192.168.10.10")
+            self.assertEqual(stored["api_key"], "typed-key")
+            token = saved.text.split('name="csrf" value="', 1)[1].split('"', 1)[0]
+            with patch("ps_internet.web.UnifiClient") as gateway:
+                gateway.return_value.__enter__.return_value.list_policies.side_effect = UnifiError(
+                    "list qos rules returned HTTP 401"
+                )
+                kept = self.client.post(
+                    "/admin/gateway",
+                    data={"csrf": token, "url": "https://192.168.10.10", "api_key": ""},
+                )
+            self.assertIn("Gateway saved.", kept.text)
+            self.assertIn("HTTP 401", kept.text)
+            self.assertEqual(gateway_config()["api_key"], "typed-key")
+            self.assertNotIn("typed-key", kept.text)
+            self.assertTrue(any(row["action"] == "Saved the UniFi gateway connection" for row in list_audit()))
+            self.assertFalse(any("typed-key" in row["action"] for row in list_audit()))
+            token = kept.text.split('name="csrf" value="', 1)[1].split('"', 1)[0]
+            rejected = self.client.post(
+                "/admin/gateway",
+                data={"csrf": token, "url": "not a url", "api_key": "another-key"},
+            )
+            self.assertIn("must start with https://", rejected.text)
+            self.assertEqual(gateway_config()["api_key"], "typed-key")
+            self.assertNotIn("another-key", rejected.text)
+            token = rejected.text.split('name="csrf" value="', 1)[1].split('"', 1)[0]
+            with patch("ps_internet.web.UnifiClient") as gateway:
+                gateway.return_value.__enter__.return_value.list_policies.side_effect = OSError("timed-key refused")
+                missed = self.client.post(
+                    "/admin/gateway",
+                    data={"csrf": token, "url": "https://192.168.10.10", "api_key": "timed-key"},
+                )
+            self.assertIn("Gateway saved.", missed.text)
+            self.assertIn("did not answer", missed.text)
+            self.assertNotIn("timed-key", missed.text)
+            self.assertEqual(gateway_config()["api_key"], "timed-key")
+        finally:
+            if old_url is None:
+                os.environ.pop("UNIFI_URL", None)
+            else:
+                os.environ["UNIFI_URL"] = old_url
+            if old_key is None:
+                os.environ.pop("UNIFI_API_KEY", None)
+            else:
+                os.environ["UNIFI_API_KEY"] = old_key
 
 
 if __name__ == "__main__":

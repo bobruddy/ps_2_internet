@@ -74,12 +74,14 @@ Fill in `.env`. Leave it on the machine that runs the app. Do not commit it.
 | --- | --- |
 | `PS_USER`, `PS_PASSWORD`, `PS_LOGIN_URL` | Parent portal login |
 | `PS_STUDENT` | Optional. Used once, to attach an older one-student database to this first name |
-| `UNIFI_URL` | Gateway base URL, such as `https://unifi.example` |
+| `UNIFI_URL` | Gateway base URL, such as `https://unifi.example`. Used until an address is saved on the Gateway page |
 | `UNIFI_SITE_ID` | Integration site id. QoS calls use the local site name `default` |
-| `UNIFI_API_KEY` | Network API key, sent as `X-API-KEY` |
+| `UNIFI_API_KEY` | Network API key, sent as `X-API-KEY`. Used until a key is saved on the Gateway page |
 | `UNIFI_RULE_MATCH` | Optional. Used once, as the QoS prefix for `PS_STUDENT`. After that, set each prefix in admin |
 | `ADMIN_PASSWORD` | Password for `/admin` |
 | `ADMIN_SESSION_SECRET` | Signs the admin session cookie |
+
+After signing in, Gateway stores the address and API key in the app database. A saved value is used instead of `UNIFI_URL` or `UNIFI_API_KEY`. The page does not show the key again. Leave the key blank to keep the one already in use.
 
 Optional process settings:
 

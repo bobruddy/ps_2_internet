@@ -10,9 +10,11 @@ from ps_internet.db import (
     connect,
     ensure_student,
     excused_ids,
+    gateway_config,
     list_rules,
     list_students,
     observe_rules,
+    save_gateway_config,
     scope_uptime_rules_once,
     set_excuse,
     set_rule_scope,
@@ -148,6 +150,34 @@ class RuleUseTests(unittest.TestCase):
         self.assertEqual(excused_ids("ada"), {"kept"})
         self.assertEqual(clear_expired_excuses(), ["ada"])
         self.assertEqual(excused_ids("ada"), {"kept"})
+
+    def test_a_saved_gateway_replaces_the_environment(self):
+        old_url = os.environ.get("UNIFI_URL")
+        old_key = os.environ.get("UNIFI_API_KEY")
+        os.environ["UNIFI_URL"] = "https://from-env.example"
+        os.environ["UNIFI_API_KEY"] = "env-key"
+        try:
+            connect().close()
+            current = gateway_config()
+            self.assertEqual(current["url"], "https://from-env.example")
+            self.assertEqual(current["api_key"], "env-key")
+            self.assertFalse(current["key_from_app"])
+            save_gateway_config("https://from-app.example", "app-key")
+            os.environ["UNIFI_URL"] = "https://other.example"
+            os.environ["UNIFI_API_KEY"] = "other-key"
+            saved = gateway_config()
+            self.assertEqual(saved["url"], "https://from-app.example")
+            self.assertEqual(saved["api_key"], "app-key")
+            self.assertTrue(saved["key_from_app"])
+        finally:
+            if old_url is None:
+                os.environ.pop("UNIFI_URL", None)
+            else:
+                os.environ["UNIFI_URL"] = old_url
+            if old_key is None:
+                os.environ.pop("UNIFI_API_KEY", None)
+            else:
+                os.environ["UNIFI_API_KEY"] = old_key
 
     def test_a_new_database_does_not_invent_a_student(self):
         connect().close()

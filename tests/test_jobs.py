@@ -4,7 +4,16 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from ps_internet.db import ensure_student, list_rules, observe_rules, replace_assignments, set_rule_scope, update_student
+from ps_internet.db import (
+    ensure_student,
+    gateway_config,
+    list_rules,
+    observe_rules,
+    replace_assignments,
+    save_gateway_config,
+    set_rule_scope,
+    update_student,
+)
 from ps_internet.jobs import _verify_managed_rules
 
 
@@ -81,3 +90,35 @@ class GradeCheckVerifiesRules(unittest.TestCase):
         saved = {rule["policy_id"]: rule["enabled"] for rule in list_rules("25144")}
         self.assertTrue(saved["base"])
         self.assertFalse(saved["up"])
+
+    def test_a_saved_gateway_key_is_the_one_the_grade_check_uses(self):
+        save_gateway_config("https://gw.example", "app-key")
+        seen = {}
+
+        class Gateway:
+            def __init__(self, url, site_id, api_key, client=None, network_site="default"):
+                seen["url"] = url
+                seen["api_key"] = api_key
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+            def matching(self, needle):
+                return [
+                    {"id": "up", "name": "ethan_uptime_morning", "enabled": False, "description": "07:00–09:00"},
+                    {"id": "base", "name": "ethan_basespeed", "enabled": False, "description": "ALWAYS"},
+                ]
+
+            def set_enabled(self, policy_id, enabled, name_prefix=""):
+                return {}
+
+        with patch("ps_internet.jobs.UnifiClient", Gateway):
+            _verify_managed_rules("25144")
+
+        self.assertEqual(seen["url"], "https://gw.example")
+        self.assertEqual(seen["api_key"], "app-key")
+        self.assertEqual(gateway_config()["api_key"], "app-key")
+        self.assertNotEqual(seen["api_key"], os.environ["UNIFI_API_KEY"])

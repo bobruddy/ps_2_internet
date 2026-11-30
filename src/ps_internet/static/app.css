@@ -166,7 +166,11 @@ h3 { font-size: 1.05rem; margin-top: 18px; }
 .cutoff label { margin: 0; }
 
 .setting { margin-top: 16px; max-width: 360px; }
+.setting.wide { max-width: 520px; }
+.setting.wide input[type="text"],
+.setting.wide input[type="password"] { max-width: none; }
 .setting .meta { display: block; margin-top: 6px; }
+.setting button { margin-top: 12px; }
 
 .assignments, .rules { list-style: none; padding: 0; margin: 12px 0 0; }
 .assignment {

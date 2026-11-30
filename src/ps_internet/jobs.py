@@ -16,6 +16,7 @@ from ps_internet.db import (
     display_timezone,
     ensure_student,
     excused_ids,
+    gateway_config,
     get_meta,
     get_override,
     get_student,
@@ -166,7 +167,7 @@ def loop(stop: threading.Event) -> None:
                 log.exception("powerschool sync failed")
                 set_meta("sync_error", str(exc))
             next_grades = datetime.now(timezone.utc).timestamp() + 3600
-        if env("UNIFI_API_KEY") and now_s >= next_rules:
+        if _gateway_ready() and now_s >= next_rules:
             for student in list_students(present_only=True):
                 try:
                     refresh_rules(student["student_id"])
@@ -174,7 +175,7 @@ def loop(stop: threading.Event) -> None:
                     log.exception("unifi refresh failed")
                     update_student(student["student_id"], rules_error=str(exc))
             next_rules = datetime.now(timezone.utc).timestamp() + 300
-        if env("UNIFI_API_KEY"):
+        if _gateway_ready():
             for student in list_students(present_only=True):
                 try:
                     enforce_grades(student["student_id"])
@@ -271,6 +272,16 @@ def _sync_student(client: PowerSchoolClient, student_id: str) -> tuple[int, list
     return len(merged), errors
 
 
+def _gateway_ready() -> bool:
+    settings = gateway_config()
+    return bool(settings["url"] and settings["api_key"])
+
+
+def _unifi() -> UnifiClient:
+    settings = gateway_config()
+    return UnifiClient(settings["url"], settings["site_id"], settings["api_key"])
+
+
 def _refresh_rules(student_id: str) -> list[dict]:
     student = get_student(student_id)
     if student is None:
@@ -282,7 +293,7 @@ def _refresh_rules(student_id: str) -> list[dict]:
     if not needle:
         update_student(student_id, rules_error="Set a QoS rule prefix for this student.")
         return list_rules(student_id)
-    with UnifiClient(env("UNIFI_URL", ""), env("UNIFI_SITE_ID", ""), env("UNIFI_API_KEY", "")) as client:
+    with _unifi() as client:
         found = client.matching(needle)
     observe_rules(student_id, found)
     rules = list_rules(student_id)
@@ -308,7 +319,7 @@ def _override_active(student_id: str) -> bool:
 
 def _verify_managed_rules(student_id: str) -> None:
     """Read the gateway, then move rule-based rules to match the grades on file."""
-    if not env("UNIFI_API_KEY"):
+    if not _gateway_ready():
         return
     try:
         _refresh_rules(student_id)
@@ -422,7 +433,7 @@ def _merge_missing(collected, missing):
 def _write_rules(student_id: str, rules: list[dict], internet_on: bool) -> None:
     student = get_student(student_id) or {}
     prefix = (student.get("rule_prefix") or "").strip()
-    with UnifiClient(env("UNIFI_URL", ""), env("UNIFI_SITE_ID", ""), env("UNIFI_API_KEY", "")) as client:
+    with _unifi() as client:
         for rule in rules:
             enabled = desired_enabled(rule["when_internet"], internet_on)
             client.set_enabled(rule["policy_id"], enabled, name_prefix=prefix)
@@ -434,7 +445,7 @@ def _restore(student_id: str, restore: dict) -> None:
         return
     student = get_student(student_id) or {}
     prefix = (student.get("rule_prefix") or "").strip()
-    with UnifiClient(env("UNIFI_URL", ""), env("UNIFI_SITE_ID", ""), env("UNIFI_API_KEY", "")) as client:
+    with _unifi() as client:
         for policy_id, enabled in restore.items():
             if enabled is None:
                 continue

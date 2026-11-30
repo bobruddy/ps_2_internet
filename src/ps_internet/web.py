@@ -8,7 +8,7 @@ import secrets
 import threading
 from datetime import datetime, timezone
 from pathlib import Path
-from urllib.parse import quote
+from urllib.parse import quote, urlparse
 
 from fastapi import FastAPI, Form, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
@@ -22,6 +22,7 @@ from ps_internet.db import (
     add_audit,
     display_timezone,
     excused_ids,
+    gateway_config,
     get_meta,
     get_override,
     get_student,
@@ -29,6 +30,7 @@ from ps_internet.db import (
     list_audit,
     list_rules,
     list_students,
+    save_gateway_config,
     set_excuse,
     set_meta,
     set_rule_scope,
@@ -59,7 +61,7 @@ from ps_internet.status import (
     rules_allow_internet,
     unexcused_problems,
 )
-from ps_internet.unifi import UnifiError
+from ps_internet.unifi import UnifiClient, UnifiError
 
 log = logging.getLogger("ps_internet")
 ROOT = Path(__file__).parent
@@ -162,6 +164,73 @@ def expire_sessions(request: Request, csrf: str = Form("")):
     _audit(request, "Expired every signed-in browser")
     request.session.clear()
     return RedirectResponse("/admin/login", status_code=303)
+
+
+@app.get("/admin/gateway", response_class=HTMLResponse)
+def gateway_page(request: Request):
+    if not _admin_session(request):
+        return RedirectResponse("/admin/login", status_code=303)
+    return templates.TemplateResponse(
+        request,
+        "gateway.html",
+        {
+            "request": request,
+            "csrf": _csrf(request),
+            "notice": request.query_params.get("notice", ""),
+            "error": request.query_params.get("error", ""),
+            **_gateway_view(),
+        },
+    )
+
+
+@app.post("/admin/gateway")
+def save_gateway(request: Request, url: str = Form(""), api_key: str = Form(""), csrf: str = Form("")):
+    _guard(request, csrf)
+    cleaned = _gateway_url(url)
+    if cleaned is None:
+        return _gateway_back("The gateway address must start with https:// or http://.", error=True)
+    current = gateway_config()
+    key = api_key.strip() or current["api_key"]
+    if not key:
+        return _gateway_back("Enter an API key.", error=True)
+    save_gateway_config(cleaned, key)
+    _audit(request, "Saved the UniFi gateway connection")
+    try:
+        with UnifiClient(cleaned, current["site_id"], key) as client:
+            client.list_policies()
+    except UnifiError as exc:
+        return _gateway_back("Gateway saved.", error_text=str(exc))
+    except Exception:
+        log.exception("gateway check failed")
+        return _gateway_back("Gateway saved.", error_text="The gateway did not answer.")
+    return _gateway_back("Gateway saved. The gateway answered.")
+
+
+def _gateway_view() -> dict:
+    settings = gateway_config()
+    if settings["key_from_app"] and settings["api_key"]:
+        key_note = "A key is saved in the app. Leave this blank to keep it, or type a new one."
+    elif settings["api_key"]:
+        key_note = "A key from the server configuration is in use. Type a key here to save one in the app instead."
+    else:
+        key_note = "No key yet. Grade checks cannot reach the gateway until one is saved."
+    return {"gateway_url": settings["url"], "key_note": key_note}
+
+
+def _gateway_url(value: str) -> str | None:
+    cleaned = value.strip()
+    parsed = urlparse(cleaned)
+    if parsed.scheme not in {"http", "https"} or not parsed.netloc or "@" in parsed.netloc:
+        return None
+    return cleaned
+
+
+def _gateway_back(notice: str, error: bool = False, error_text: str = "") -> RedirectResponse:
+    if error:
+        return RedirectResponse(f"/admin/gateway?error={quote(notice)}", status_code=303)
+    if error_text:
+        return RedirectResponse(f"/admin/gateway?notice={quote(notice)}&error={quote(error_text)}", status_code=303)
+    return RedirectResponse(f"/admin/gateway?notice={quote(notice)}", status_code=303)
 
 
 @app.get("/admin/audit", response_class=HTMLResponse)
